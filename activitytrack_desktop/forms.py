@@ -106,6 +106,8 @@ class MasterCombo(QComboBox):
     def __init__(self, work, type_, parent=None):
         super().__init__(parent)
         self.work, self.type_ = work, type_
+        # (name, uid) of a record that is not in the list: archived, or deleted elsewhere
+        self._kept = None
         self.setEditable(True)
         self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         c = self.completer()
@@ -115,7 +117,7 @@ class MasterCombo(QComboBox):
         self.fill()
 
     def fill(self, company=None):
-        text = self.currentText()
+        text, value = self.currentText(), self.value()
         self.blockSignals(True)
         self.clear()
         self.addItem("", None)
@@ -125,6 +127,8 @@ class MasterCombo(QComboBox):
             if self.type_ == "client" and company is None and r.get("companyUid"):
                 self.setItemData(self.count() - 1, self.work.name("company", r["companyUid"]),
                                  Qt.ItemDataRole.ToolTipRole)
+        # the record chosen stays chosen, not only its name
+        self.setCurrentIndex(max(0, self.findData(value) if value else 0))
         self.setEditText(text)
         self.blockSignals(False)
 
@@ -136,6 +140,9 @@ class MasterCombo(QComboBox):
         i = self.currentIndex()
         if i > 0 and self.itemText(i) == text:
             return self.itemData(i)
+        if self._kept and self._kept[0].strip() == text:
+            # its name typed again would make a new record
+            return self._kept[1]
         return text
 
     def set_value(self, value):
@@ -143,8 +150,13 @@ class MasterCombo(QComboBox):
         i = self.findData(value) if value else -1
         if i >= 0:
             self.setCurrentIndex(i)
-        else:
-            self.setEditText((self.work.name(self.type_, value) or value) if value else "")
+            return
+        name = self.work.name(self.type_, value) if value else ""
+        self._kept = (name, value) if name else None
+        if value and not name and self.work.store.last_known(self.type_, value) is not None:
+            # deleted elsewhere before its name was kept here: its uid is no name to show
+            value = None
+        self.setEditText(name or value or "")
 
 
 class Description(QPlainTextEdit):
@@ -234,6 +246,18 @@ class StartOptions(QWidget):
             name.setWordWrap(True)
             lay.addRow(name, _row(c))
 
+    def copy(self, other):
+        """The choices already made in the quick entry."""
+        for mine, its in ((self.work_mode, other.work_mode), (self.travel_mode, other.travel_mode),
+                          (self.now_mode, other.now_mode), (self.begun, other.begun), (self.done, other.done)):
+            if its.isChecked():
+                mine.setChecked(True)
+        self.start.setDateTime(other.start.dateTime())
+        self.end.setDateTime(other.end.dateTime())
+        for uid, c in self.others.items():
+            if uid in other.others:
+                c.setCurrentIndex(max(0, c.findData(other.others[uid].currentData())))
+
     def apply(self, req):
         req.mode = TRAVEL if self.travel_mode.isChecked() else WORK
         if self.begun.isChecked():
@@ -262,6 +286,22 @@ class _Dialog(QDialog):
         self.message = QLabel(wordWrap=True)
         self.message.setProperty("role", "error")
         self.message.hide()
+        self._opened = {}
+
+    def values(self):
+        """What the form holds, by detail."""
+        return {}
+
+    def opened(self):
+        """The form is filled: what the user changes from here on is what it saves."""
+        self._opened = self.values()
+
+    def changes(self):
+        """
+        The details the user changed. The others are not saved: the record may have changed meanwhile, here or
+        on another device, and what the form still shows of them is old (activitytrack/activitytrack#199).
+        """
+        return {k: v for k, v in self.values().items() if k not in self._opened or v != self._opened[k]}
 
     def fail(self, e):
         self.message.setText(error_text(e) if isinstance(e, WorkError) else str(e))
@@ -324,7 +364,8 @@ class QuickEntry(_Dialog):
 
     def request(self):
         req = StartRequest(activity=self.description.value(), client=self.client.value(),
-                           tags=_tags(self.tags.text()), todo=self.todo["uid"] if self.todo else None)
+                           tags=_tags(self.tags.text()), todo=self.todo["uid"] if self.todo else None,
+                           shown=self.todo)
         return self.options.apply(req)
 
     def confirm(self):
@@ -336,7 +377,7 @@ class QuickEntry(_Dialog):
         self.accept()
 
     def more(self):
-        d = EntryDialog(self.work, self.parent(), start=self.request())
+        d = EntryDialog(self.work, self.parent(), start=self.request(), options=self.options)
         self.hide()
         if d.exec():
             self.result_uid = d.result_uid
@@ -346,9 +387,12 @@ class QuickEntry(_Dialog):
 
 
 class EntryDialog(_Dialog):
-    """Every field the policy shows; for an existing activity its times too."""
+    """
+    Every field the policy shows; for an existing activity its times too. [typed]: what the user had changed
+    in the form this one takes the place of (`edit_entry`); [options]: those of the quick entry.
+    """
 
-    def __init__(self, work, parent=None, uid=None, start=None, actions=None):
+    def __init__(self, work, parent=None, uid=None, start=None, actions=None, options=None, typed=None):
         super().__init__(_("Attività") if uid else _("Nuova attività"), parent)
         self.work, self.uid, self.actions = work, uid, actions
         self.result_uid = uid
@@ -405,6 +449,8 @@ class EntryDialog(_Dialog):
             self.locality.setText(e.get("locality") or "")
             self.notes.setPlainText(e.get("notes") or "")
             self.tags.setText(_tags_text(e.get("tags")))
+            self.opened()
+            self._type_again(typed or {})
             self._times_box(e)
             extra = []
             if p.feature("deleteEntries"):
@@ -417,8 +463,25 @@ class EntryDialog(_Dialog):
                 self.description.setPlainText(start.activity)
                 self.client.set_value(start.client)
                 self.tags.setText(_tags_text(start.tags))
+            if options is not None:
+                self.options.copy(options)
             self.todo = start.todo if start is not None else None
+            self.shown = start.shown if start is not None else None
             self.buttons(_("Avvia"))
+
+    def _type_again(self, typed):
+        # the company first: it narrows the clients
+        for name in ("company", "client", "role"):
+            if name in typed:
+                getattr(self, name).set_value(typed[name])
+        if "activity" in typed:
+            self.description.setPlainText(typed["activity"])
+        if "locality" in typed:
+            self.locality.setText(typed["locality"])
+        if "notes" in typed:
+            self.notes.setPlainText(typed["notes"])
+        if "tags" in typed:
+            self.tags.setText(_tags_text(typed["tags"]))
 
     def _company_changed(self):
         company = self.company.value()
@@ -519,14 +582,19 @@ class EntryDialog(_Dialog):
         )
 
     def confirm(self):
-        v = self.values()
         try:
             if self.uid:
-                self.work.edit(self.uid, **v)
+                v = self.changes()
+                if "client" in v or "company" in v:
+                    # they are checked together
+                    v.update({k: self.values()[k] for k in ("client", "company")})
+                if v:
+                    self.work.edit(self.uid, **v)
             else:
+                v = self.values()
                 req = StartRequest(activity=v["activity"], client=v["client"] or None, company=v["company"] or None,
                                    role=v["role"] or None, locality=v["locality"], notes=v["notes"], tags=v["tags"],
-                                   todo=self.todo)
+                                   todo=self.todo, shown=self.shown)
                 self.result_uid = self.work.start(self.options.apply(req))
         except WorkError as e:
             self.fail(e)
@@ -552,12 +620,14 @@ def work_closed(work, e):
 
 
 def edit_entry(work, uid, parent=None, actions=None):
-    """The full form of an activity; shown again after its times or its state changed."""
+    """The full form of an activity; shown again, with what was typed, after its times or its state changed."""
+    typed = None
     while True:
-        d = EntryDialog(work, parent, uid=uid, actions=actions)
+        d = EntryDialog(work, parent, uid=uid, actions=actions, typed=typed)
         r = d.exec()
         if r != 2:
             return r
+        typed = d.changes()
 
 
 class SegmentDialog(_Dialog):
@@ -590,15 +660,19 @@ class SegmentDialog(_Dialog):
         form.addRow(_("Fine"), _row(self.end, grid_end) if not running else QLabel(_("in corso")))
         self.lay.addLayout(form)
         self.running = running
+        self.opened()
         self.buttons(_("Salva"))
+
+    def values(self):
+        return dict(start_ms=_ms(self.start), end_ms=None if self.running else _ms(self.end),
+                    kind=self.kind.currentData())
 
     def confirm(self):
         try:
-            end = None if self.running else _ms(self.end)
             if self.segment:
-                self.work.edit_segment(self.segment["uid"], _ms(self.start), end, self.kind.currentData())
+                self.work.edit_segment(self.segment["uid"], **self.changes())
             else:
-                self.work.add_segment(self.entry_uid, _ms(self.start), end, self.kind.currentData())
+                self.work.add_segment(self.entry_uid, **self.values())
         except WorkError as e:
             self.fail(e)
             return
@@ -739,8 +813,6 @@ class TodoDialog(_Dialog):
             form.addRow(field_label(p, "todoDue"), self.due)
         self.plan = _DayTime(work, _("il"), with_duration=True)
         self.plan.set(_iso(t.get("planDate")), t.get("planStartMin"), t.get("durationMin"))
-        if plan is not None:
-            self.plan.set(*plan)
         if p.field("todoPlan").visible and p.feature("planning"):
             form.addRow(field_label(p, "todoPlan"), self.plan)
         self.priority = QComboBox()
@@ -752,6 +824,9 @@ class TodoDialog(_Dialog):
         if uid:
             self.company.set_value(t.get("companyUid"))
             self.client.set_value(t.get("clientUid"))
+            self.opened()
+        if plan is not None:
+            self.plan.set(*plan)
         self.lay.addLayout(form)
         extra = []
         if uid and (p.feature("deleteTodos") or p.feature("ignoreTodos")):
@@ -759,14 +834,21 @@ class TodoDialog(_Dialog):
         self.buttons(_("Salva"), extra)
         self.title.setFocus()
 
+    def values(self):
+        return dict(
+            activity=self.title.text(), master=(self.company.value(), self.client.value()),
+            notes=self.notes.toPlainText(), refs=self.refs.toPlainText(), due=self.due.value(),
+            plan=self.plan.value(), priority=self.priority.currentData())
+
     def confirm(self):
-        due_day, due_min, _d = self.due.value()
-        plan_day, plan_min, duration = self.plan.value()
+        v = self.changes()
+        # the details that go together
+        for name, parts in (("master", ("company", "client")), ("due", ("due_date", "due_min")),
+                            ("plan", ("plan_date", "plan_min", "duration_min"))):
+            if name in v:
+                v.update(zip(parts, v.pop(name)))
         try:
-            self.result_uid = self.work.save_todo(
-                self.uid, self.title.text(), company=self.company.value(), client=self.client.value(),
-                notes=self.notes.toPlainText(), refs=self.refs.toPlainText(), due_date=due_day, due_min=due_min,
-                plan_date=plan_day, plan_min=plan_min, duration_min=duration, priority=self.priority.currentData())
+            self.result_uid = self.work.save_todo(self.uid, **v)
         except WorkError as e:
             self.fail(e)
             return
@@ -824,6 +906,7 @@ class AbsenceDialog(_Dialog):
         self.lay.addLayout(form)
         if uid:
             self._load(e)
+            self.opened()
         extra = []
         if uid and p.feature("deleteEntries"):
             extra.append((_("Elimina"), self.delete))
@@ -855,15 +938,20 @@ class AbsenceDialog(_Dialog):
         d = edit.date()
         return date(d.year(), d.month(), d.day())
 
-    def confirm(self):
+    def values(self):
         start = end = None
         if self.timed.isChecked():
             start = self.start.time().hour() * 60 + self.start.time().minute()
             end = self.end.time().hour() * 60 + self.end.time().minute()
+        return dict(company=self.company.value(), absence_kind=self.kind.currentData(),
+                    notes=self.notes.toPlainText(), when=(self._date(self.first), self._date(self.last), start, end))
+
+    def confirm(self):
+        v = self.changes()
+        if "when" in v:
+            v.update(zip(("first", "last", "start_min", "end_min"), v.pop("when")))
         try:
-            self.work.save_absence(self.uid, self._date(self.first), self._date(self.last),
-                                   company=self.company.value(), absence_kind=self.kind.currentData(),
-                                   notes=self.notes.toPlainText(), start_min=start, end_min=end)
+            self.work.save_absence(self.uid, **v)
         except WorkError as e:
             self.fail(e)
             return

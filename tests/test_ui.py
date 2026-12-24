@@ -788,6 +788,22 @@ class RemindersUiTest(unittest.TestCase):
         self.assertEqual(len(n.shown), 1)
         self.assertTrue(r.timer.isActive())
 
+    def test_the_planned_end_is_asked_once(self):
+        """activitytrack/activitytrack#199: the question came back every second."""
+        from activitytrack_desktop.reminder_ui import Reminders
+        from activitytrack.work import StartRequest
+        work = self.actions.work
+        now = work.clock()
+        uid = work.start(StartRequest(client="c1", activity="Rete"))
+        self.session.store.write("entry", uid, {"plannedEndUtcMs": now - 1000}, now)
+        n = FakeNotifier()
+        r = Reminders(self.actions, n, show_window=lambda: None)
+        for _i in range(3):
+            r.fire()
+        self.assertEqual([key.split("|")[0] for key, *_rest in n.shown], ["planned_end"])
+        # the next look is not a second away
+        self.assertGreater(r.timer.interval(), 1000)
+
 
 class StopTest(unittest.TestCase):
     def test_a_blocked_sync_does_not_hold_the_quit(self):

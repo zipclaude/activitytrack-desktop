@@ -128,7 +128,9 @@ state(key, value)                                  -- cursor, device id, server 
 ```
 
 - The UI reads a record as `record.fields` overlaid with its `pending`
-  fields; a command writes only to `pending` (field + time of change).
+  fields; a command writes only to `pending` (field + time of change), and
+  only the fields whose value changes: one repeated would win over what
+  another device did meanwhile.
 - Push sends `pending` in order (parents first), applies the answers to
   `record`, deletes the pushed rows; a refused field shows in "Non
   sincronizzati" as on the phone.
@@ -147,7 +149,15 @@ The phone's protocol (`SYNC.md` §5, §12), with the headers
 - `sync/head` every 30 s while online, a pull when `rev` moved;
 - on network return (Qt's `QNetworkInformation`) and on resume from
   sleep (§3);
-- 401: "associazione revocata"; 426: the update message, data kept.
+- 401: "associazione revocata"; 426: the update message, data kept;
+- a token the system's keyring does not give (locked, a prompt nobody
+  answers: waited for 30 s) and any other failure are shown as a failed
+  sync, tried again at the next one;
+- 409 `cursor_ahead` (the server was restored from a backup): a full pull,
+  then what the server lacks is pushed; nothing is deleted here;
+- unpairing keeps the copy and the changes not sent; the same server and
+  user paired again go on from it, another one starts from an empty copy.
+  A sync still running for the pairing before writes nothing more.
 
 ### 5.3 Rules shared with the phone
 
@@ -165,7 +175,15 @@ The phone's protocol (`SYNC.md` §5, §12), with the headers
   a key the desktop does not use. Signature checked as on the phone.
 - **Two devices at once**: commands on the PC and on the phone on the same
   entry merge field by field; overlapping segments get "da verificare"
-  (`SYNC.md` §11), shown on the desktop too.
+  (`SYNC.md` §11), shown on the desktop too. What the server refuses
+  because the two sides together break the activity model is put right
+  here after the pull and pushed (the library's `reconcile`): closed wins,
+  one stretch stays open, the activity gets "da verificare".
+- **Forms** save only the details changed since they opened (`_Dialog.changes`).
+- **Reassigned**: a to-do assigned to someone else while it was worked on
+  here, unsent: the work is kept as a new activity of this user.
+- **Absences** without a working schedule take the whole day (0:00–23:59),
+  as the phone's.
 
 ## 6. Interface
 
@@ -188,7 +206,7 @@ A small window, keyboard first (Enter confirms, Esc closes):
   master data and free text, tags;
 - start now, or "already done" with start/end (a short activity recorded
   after the fact);
-- "Altri campi…" opens the full form with what was typed.
+- "Altri campi…" opens the full form with what was typed and chosen.
 
 ### 6.3 Main window
 
@@ -304,6 +322,7 @@ The phone's (`ReminderPlanner.kt`), each one with its switch:
 | "Ancora in pausa?" | on |
 | Planned to-do about to start | on |
 | Day start without an activity | on |
+| Planned end of an activity reached (asked once) | on |
 | End-of-day summary | off |
 | Activities with missing details | on |
 | Sync: revoked, incompatible, not synced | on (not switchable) |
