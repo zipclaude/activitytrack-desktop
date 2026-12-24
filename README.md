@@ -8,10 +8,10 @@ It works with [ActivityTrack Web](https://gitlab.com/activitytrack/activitytrack
 which is a prerequisite: the desktop is paired like a phone and syncs both
 ways; without a network it keeps working and syncs when the network is
 back. Reports, master data and the management systems stay on the phone
-and the web.
+and the web. It runs on Linux (KDE Plasma and XFCE, on Wayland and X11) and on Windows 10 and 11.
 
-Status: under development, phase 4 of [docs/DESIGN.md](docs/DESIGN.md) (reminders). Linux first: KDE Plasma
-and XFCE, on Wayland and X11.
+Status: release candidate of 1.0. What changed: [CHANGELOG.md](CHANGELOG.md); the design: [docs/DESIGN.md](docs/DESIGN.md);
+the manual (Italian and English, PDF): [documentation releases](https://gitlab.com/activitytrack/activitytrack-doc/-/releases).
 
 ## Install
 
@@ -20,7 +20,9 @@ From the [releases](https://gitlab.com/activitytrack/activitytrack-desktop/-/rel
 - **Debian 13 / 14, Ubuntu 24.04 / 26.04**: `sudo apt install ./python3-activitytrack_<version>-1-<distro>_all.deb ./activitytrack-desktop_<version>-1-<distro>_all.deb`
   (the library from its own release),
   then start *ActivityTrack* from the menu.
-- **Other distributions**: install Python 3.11 or newer, PyQt6, cryptography and keyring
+- **Windows 10 / 11**: `ActivityTrackDesktop-<version>-setup.exe`, for the current user, without administrator rights. It is not
+  signed: SmartScreen warns, *More info* → *Run anyway* (`SHA256SUMS` of the release checks the file).
+- **Other distributions**: install the library [python3-activitytrack](https://gitlab.com/activitytrack/python3-activitytrack), Python 3.11 or newer, PyQt6, cryptography and keyring
   (and, for the global keyboard shortcuts, python-xlib on X11 and jeepney on Wayland; optional) from the distribution, unpack `activitytrack-desktop-<version>.tar.gz` and run
   `python3 -m activitytrack_desktop` in its folder.
 
