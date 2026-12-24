@@ -4,14 +4,14 @@ What changes in behaviour, compatibility and features, release by release. Bug f
 listed one by one (read `git log` or the issues); security fixes are, under "Security", with
 their issue.
 
-## 1.0.0 (pre-release: alfa-1, alfa-2, beta-1, beta-2, beta-3, rc-1)
+## 1.0.0 (pre-release: alfa-1, alfa-2, beta-1, beta-2, beta-3, rc-1, rc-2)
 
 The 1.0.0 release is in pre-release. This list is cumulative: it grows with each pre-release
 and is final at the release.
 
 ### Compatibility
 
-- Needs the library `python3-activitytrack` 1.0.0~rc-1 or later, and so a server on 1.0
+- Needs the library `python3-activitytrack` 1.0.0~rc-2 or later, and so a server on 1.0
   (sync wire schema 4, 3 before beta-2).
 - The data migrate by themselves to the activity model when the store is first opened; the
   to-do is now an activity in the state "Da fare".
@@ -38,6 +38,7 @@ and is final at the release.
 - The notices of the sync appear in Settings, Sincronizzazione (and keep the alert on the
   sync button of the rail), with a button "Nascondi gli avvisi" to dismiss them.
 - Licences: every source file carries its licence header, and the Windows installer carries the licences of what the executable bundles.
+- Saving a form writes only the fields that were changed: the rest keeps the values stored meanwhile.
 
 Various bug fixes.
 
